@@ -1,3 +1,8 @@
+---
+category: Running combat
+audience: GM
+---
+
 # GM Turn Select
 
 When the turn moves on in combat, your selection jumps to the creature whose turn it is, so you're ready to move it and attack straight away.

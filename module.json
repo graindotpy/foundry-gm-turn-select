@@ -1,0 +1,9 @@
+{
+  "id": "gm-turn-select",
+  "title": "GM Turn Select",
+  "description": "When the combat turn changes, the GM's selected token switches to the creature whose turn it is. GM only: players' selection is never changed.",
+  "version": "0.1.0",
+  "authors": [{ "name": "Adam" }],
+  "compatibility": { "minimum": "13", "verified": "13.351", "maximum": "13" },
+  "esmodules": ["scripts/gm-turn-select.mjs"]
+}

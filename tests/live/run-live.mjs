@@ -65,7 +65,6 @@ const cleanUp = () => {
   rmSync(lockFile, { force: true });
   if ( process.env.KEEP_UP ) { console.log("KEEP_UP set: server left running (stop with fk-live down)"); return; }
   try { fk("stop", NAME); } catch (e) { console.error(e.message); }
-  try { fk("down"); } catch (e) { console.error(e.message); }
 };
 process.on("exit", cleanUp);
 process.on("SIGINT", () => process.exit(130));
@@ -132,13 +131,17 @@ try {
 
   // Fixture: a scene with four monsters (one hidden) and a player's hero, and a second scene with one monster.
   phase = "fixture";
+  // Foundry refuses to change scene while it's still drawing one, so wait for that and ask until it's done.
+  const idle = p => p.waitForFunction(() => canvas.ready && !canvas.loading, null, { timeout: 60000 });
   const clean = () => page.evaluate(async PLAYER => {
     for ( const c of game.combats.filter(c => c.getFlag("world", "gtTest")) ) await c.delete();
     for ( const s of game.scenes.filter(s => s.name.startsWith("GT ")) ) await s.delete();
     for ( const a of game.actors.filter(a => a.name.startsWith("GT ")) ) await a.delete();
     for ( const u of game.users.filter(u => u.name === PLAYER) ) await u.delete();
   }, PLAYER);
+  await idle(page);
   await clean();
+  await idle(page);
   await page.evaluate(async ({ PLAYER, hasLevels }) => {
     const player = await User.create({ name: PLAYER, role: CONST.USER_ROLES.PLAYER });
     const img = "icons/svg/mystery-man.svg";
@@ -158,9 +161,13 @@ try {
       await scene.createEmbeddedDocuments("Token", [tok(monster, "GT Upstairs", 1300, { level: upper.id, elevation: 20 })]);
     }
     await scene.activate();
-    if ( canvas.scene?.id !== scene.id ) await scene.view();
   }, { PLAYER, hasLevels });
-  const onScene = (p, name) => p.waitForFunction(name => canvas.ready && canvas.scene?.name === name, name, { timeout: 30000 });
+  const onScene = (p, name) => p.waitForFunction(name => {
+    if ( !canvas.ready || canvas.loading ) return false;
+    if ( canvas.scene?.name === name ) return true;
+    game.scenes.getName(name)?.view();
+    return false;
+  }, name, { timeout: 60000, polling: 500 });
   await onScene(page, "GT Scene");
 
   const playerPage = await session("player");
@@ -172,6 +179,12 @@ try {
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     window.gt = {
       sleep,
+      // Give the module time to act, then wait for any scene or level it's drawing.
+      settle: async () => {
+        await sleep(700);
+        while ( canvas.loading || !canvas.ready ) await sleep(100);
+        await sleep(400);
+      },
       scene: () => game.scenes.getName("GT Scene"),
       select: (...names) => { canvas.tokens.releaseAll(); for ( const n of names ) byName(canvas.scene, n).object.control({ releaseOthers: false }); },
       selected: () => canvas.tokens.controlled.map(t => t.name).sort(),
@@ -182,7 +195,7 @@ try {
         const rows = [...names.map(n => [scene, n]), ...elsewhere.map(n => [game.scenes.getName("GT Other Scene"), n])];
         const create = rows.map(([s, n], i) => {
           const t = byName(s, n);
-          return { tokenId: t?.id ?? null, sceneId: t ? s.id : null, actorId: t?.actorId ?? null, name: n, hidden: !!t?.hidden, initiative: 30 - i };
+          return { tokenId: t?.id ?? null, sceneId: t ? s.id : null, actorId: t?.actorId ?? game.actors.getName("GT Monster").id, name: n, hidden: !!t?.hidden, initiative: 30 - i };
         });
         await combat.createEmbeddedDocuments("Combatant", create);
         await combat.activate();
@@ -191,7 +204,7 @@ try {
       // Do something to the encounter, wait for the module and any level change, and say who is up and who is selected.
       act: async fn => {
         await gt.current[fn]();
-        await sleep(700);
+        await gt.settle();
         return { turn: gt.current.combatant?.name, round: gt.current.round, selected: gt.selected() };
       },
       end: async () => { await gt.current.delete(); await sleep(200); }
@@ -253,7 +266,7 @@ try {
     await game.scenes.getName("GT Other Scene").view();
     canvas.tokens.placeables[0].control({ releaseOthers: true });
     await gt.current.nextTurn();
-    await gt.sleep(700);
+    await gt.settle();
     const out = { scene: canvas.scene.name, selected: gt.selected() };
     await gt.scene().view();
     return out;
@@ -289,6 +302,33 @@ try {
     const down = await level();
     check("v14 levels: the next creature downstairs is selected and the view comes back down", isOnly(l2, "GT B") && down === ground,
       JSON.stringify({ ...l2, level: down }));
+    // Up and straight back down: the second turn comes while the upstairs level may still be drawing.
+    const bounce = await page.evaluate(async () => {
+      await gt.current.previousTurn();
+      await gt.sleep(120);
+      const loading = canvas.loading;
+      await gt.current.nextTurn();
+      await gt.settle();
+      return { turn: gt.current.combatant?.name, selected: gt.selected(), level: canvas.level?.name, wasLoading: loading };
+    });
+    check("v14 levels: going up and straight back down ends on the right creature and level", isOnly(bounce, "GT B") && bounce.level === ground, JSON.stringify(bounce));
+    const quickUp = await page.evaluate(async () => {
+      await gt.current.nextTurn(); await gt.current.nextTurn();
+      await gt.settle();
+      return { turn: gt.current.combatant?.name, selected: gt.selected(), level: canvas.level?.name };
+    });
+    check("v14 levels: clicking quickly through to a creature upstairs ends there", isOnly(quickUp, "GT Upstairs") && quickUp.level === "GT Upstairs", JSON.stringify(quickUp));
+    const walls = await page.evaluate(async () => {
+      await gt.current.nextTurn(); await gt.settle(); // back downstairs
+      canvas.walls.activate();
+      await gt.sleep(300);
+      await gt.current.previousTurn(); await gt.settle();
+      const out = { turn: gt.current.combatant?.name, level: canvas.level?.name, layer: canvas.activeLayer?.options?.name };
+      canvas.tokens.activate();
+      await gt.sleep(300);
+      return out;
+    });
+    check("v14 levels: while the GM edits walls, the view stays on their level", walls.turn === "GT Upstairs" && walls.level === ground, JSON.stringify(walls));
     const playerLevel = await playerPage.evaluate(() => ({ level: canvas.level?.name, selected: canvas.tokens.controlled.map(t => t.name) }));
     check("v14 levels: the player's view and selection didn't move", playerLevel.level === ground && playerLevel.selected.join() === "GT Hero Pet", JSON.stringify(playerLevel));
     await page.evaluate(() => gt.end());

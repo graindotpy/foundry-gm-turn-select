@@ -15,7 +15,7 @@ Running monsters in combat usually starts with finding and clicking the right to
 
 Advance the turn in the combat tracker as normal. The GM's selected token switches to the combatant whose turn it now is, as long as that token is on the scene you're looking at.
 
-If the scene has levels (new in Foundry v14) and the creature is on a different one, your view switches to its level too.
+If the scene has levels (new in Foundry v14) and the creature is on a different one, your view switches to its level too. It stays where it is while you're using another set of tools, such as walls or lighting.
 
 ## Good to know
 

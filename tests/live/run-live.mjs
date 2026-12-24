@@ -304,28 +304,43 @@ try {
     const down = await level();
     check("v14 levels: the next creature downstairs is selected and the view comes back down", isOnly(l2, "GT B") && down === ground,
       JSON.stringify({ ...l2, level: down }));
-    // Up and back down with ever longer gaps, so the second turn lands before, during and after the upstairs level's
-    // drawing. Foundry refuses to change the view during a draw, and says so in a warning.
+    // Up and back down with ever longer gaps, then once with the upstairs level slow to draw, as on a big map, so the
+    // second turn comes mid-draw. Foundry refuses to change the view during a draw, and says so in a warning.
     const bounces = await page.evaluate(async () => {
-      const out = { wrong: [], warnings: [], sawLoading: 0, tries: 0 };
+      const out = { wrong: [], warnings: [], tries: 0, slow: null };
       const warn = ui.notifications.warn;
       ui.notifications.warn = function(message, ...rest) { out.warnings.push(String(message)); return warn.call(this, message, ...rest); };
       try {
         for ( const gap of [0, 20, 40, 50, 60, 70, 80, 90, 100, 120, 150, 200, 300] ) {
           await gt.current.previousTurn();
           await gt.sleep(gap);
-          if ( canvas.loading ) out.sawLoading++;
           await gt.current.nextTurn();
           await gt.settle();
           out.tries++;
           const end = { gap, turn: gt.current.combatant?.name, selected: gt.selected().join(), level: canvas.level?.name };
           if ( (end.selected !== "GT B") || (end.level === "GT Upstairs") ) out.wrong.push(end);
         }
+        const layer = canvas.tokens;
+        layer._draw = async function(...args) {
+          delete layer._draw; // only this once
+          await layer._draw(...args);
+          await gt.sleep(1000);
+        };
+        await gt.current.previousTurn();
+        const until = Date.now() + 3000;
+        while ( !canvas.loading && (Date.now() < until) ) await gt.sleep(10);
+        await gt.current.nextTurn();
+        await gt.sleep(200); // well past the module's own short wait
+        const stillLoading = canvas.loading;
+        await gt.settle();
+        out.slow = { stillLoading, turn: gt.current.combatant?.name, selected: gt.selected().join(), level: canvas.level?.name };
       } finally { ui.notifications.warn = warn; }
       return out;
     });
     check("v14 levels: going up and back down at any speed ends on the right creature and level, with no warnings",
       !bounces.wrong.length && !bounces.warnings.length && bounces.tries === 13, JSON.stringify(bounces));
+    check("v14 levels: a turn that comes while a slow level is still being drawn is picked up when it's done",
+      bounces.slow?.stillLoading && bounces.slow.selected === "GT B" && bounces.slow.level === ground, JSON.stringify(bounces.slow));
     const quickUp = await page.evaluate(async () => {
       await gt.current.nextTurn(); await gt.current.nextTurn();
       await gt.settle();

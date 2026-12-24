@@ -131,8 +131,9 @@ try {
 
   // Fixture: a scene with four monsters (one hidden) and a player's hero, and a second scene with one monster.
   phase = "fixture";
-  // Foundry refuses to change scene while it's still drawing one, so wait for that and ask until it's done.
-  const idle = p => p.waitForFunction(() => canvas.ready && !canvas.loading, null, { timeout: 60000 });
+  // Foundry refuses to change scene while it's still drawing one, so wait for that and ask until it's done. With no scene
+  // open (after deleting the viewed one, or logging in to a world with none active) canvas.ready stays false.
+  const idle = p => p.waitForFunction(() => !canvas.loading, null, { timeout: 60000 });
   const clean = () => page.evaluate(async PLAYER => {
     for ( const c of game.combats.filter(c => c.getFlag("world", "gtTest")) ) await c.delete();
     for ( const s of game.scenes.filter(s => s.name.startsWith("GT ")) ) await s.delete();
@@ -305,13 +306,15 @@ try {
     // Up and straight back down: the second turn comes while the upstairs level may still be drawing.
     const bounce = await page.evaluate(async () => {
       await gt.current.previousTurn();
-      await gt.sleep(120);
+      const until = Date.now() + 2000;
+      while ( !canvas.loading && (Date.now() < until) ) await new Promise(r => requestAnimationFrame(r));
       const loading = canvas.loading;
       await gt.current.nextTurn();
       await gt.settle();
       return { turn: gt.current.combatant?.name, selected: gt.selected(), level: canvas.level?.name, wasLoading: loading };
     });
     check("v14 levels: going up and straight back down ends on the right creature and level", isOnly(bounce, "GT B") && bounce.level === ground, JSON.stringify(bounce));
+    if ( !bounce.wasLoading ) console.log("NOTE  the level had finished drawing before the second turn, so waiting for a load wasn't covered");
     const quickUp = await page.evaluate(async () => {
       await gt.current.nextTurn(); await gt.current.nextTurn();
       await gt.settle();

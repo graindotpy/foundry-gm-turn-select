@@ -85,12 +85,16 @@ try {
   browser = await chromium.launch({ channel: "chrome", headless: !process.env.HEADED,
     args: ["--enable-gpu", "--ignore-gpu-blocklist"] });
   const errors = [];
+  let spellListErrors = 0;
   let phase = "login";
   const session = async who => {
     const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
-    // dnd5e logs one of these per spell list at load, because the test world has no Player's Handbook content.
-    const noise = e => /could not be found to register as spell list/.test(e.message);
-    page.on("pageerror", e => { if ( !noise(e) ) errors.push(`[${who}, ${phase}] ${e.stack ?? e}`); });
+    // Instances that share one dnd5e folder can't all open its compendiums at once. In the ones that can't, dnd5e throws
+    // one of these per spell list at load. That says nothing about this module, so count them apart.
+    page.on("pageerror", e => {
+      if ( /could not be found to register as spell list/.test(e.message) ) spellListErrors++;
+      else errors.push(`[${who}, ${phase}] ${e.stack ?? e}`);
+    });
     page.on("console", m => { if ( (m.type() === "error") && m.text().includes(MOD) ) errors.push(`[${who}, ${phase}] ${m.text()}`); });
     return page;
   };
@@ -295,6 +299,7 @@ try {
   await playerPage.context().close();
   await clean();
   check("no page errors", errors.length === 0, errors.join("\n"));
+  if ( spellListErrors ) console.log(`NOTE  ${spellListErrors} dnd5e spell list errors ignored (its compendiums were open in another instance)`);
   await page.evaluate(() => game.logOut()).catch(() => {});
 } catch (e) {
   console.error(e);

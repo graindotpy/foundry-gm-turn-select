@@ -88,7 +88,9 @@ try {
   let phase = "login";
   const session = async who => {
     const page = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
-    page.on("pageerror", e => errors.push(`[${who}, ${phase}] ${e.stack ?? e}`));
+    // dnd5e logs one of these per spell list at load, because the test world has no Player's Handbook content.
+    const noise = e => /could not be found to register as spell list/.test(e.message);
+    page.on("pageerror", e => { if ( !noise(e) ) errors.push(`[${who}, ${phase}] ${e.stack ?? e}`); });
     page.on("console", m => { if ( (m.type() === "error") && m.text().includes(MOD) ) errors.push(`[${who}, ${phase}] ${m.text()}`); });
     return page;
   };
@@ -236,12 +238,12 @@ try {
   phase = "leave alone";
   const other = await page.evaluate(async () => {
     gt.select("GT Hero");
-    await gt.current.combatant.update({ initiative: 31 });
+    await gt.current.update({ "flags.world.gtPoke": Date.now() }); // updateCombat, but not a turn or round change
     await gt.sleep(400);
     return gt.selected();
   });
-  check("changing an initiative score leaves the selection alone", other.join() === "GT Hero", other.join(", "));
-  const playerSel = await playerPage.evaluate(() => ({ gm: game.user.isGM, round: game.combats.contents.at(-1)?.round, selected: canvas.tokens.controlled.map(t => t.name) }));
+  check("an encounter change that isn't a turn change leaves the selection alone", other.join() === "GT Hero", other.join(", "));
+  const playerSel = await playerPage.evaluate(() => ({ gm: game.user.isGM, round: game.combats.find(c => c.getFlag("world", "gtTest"))?.round, selected: canvas.tokens.controlled.map(t => t.name) }));
   check("the player saw the turns change but kept their own selection", !playerSel.gm && playerSel.round >= 3 && playerSel.selected.join() === "GT Hero Pet", JSON.stringify(playerSel));
   const away = await page.evaluate(async () => {
     await game.scenes.getName("GT Other Scene").view();

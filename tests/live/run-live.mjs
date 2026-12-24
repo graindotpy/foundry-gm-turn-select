@@ -148,8 +148,9 @@ try {
     const img = "icons/svg/mystery-man.svg";
     const monster = await Actor.create({ name: "GT Monster", type: "npc", img });
     const hero = await Actor.create({ name: "GT Hero", type: "npc", img, ownership: { [player.id]: 3 } });
-    const other = await Scene.create({ name: "GT Other Scene", width: 1000, height: 1000, grid: { size: 100 } });
-    const scene = await Scene.create({ name: "GT Scene", width: 2000, height: 1400, grid: { size: 100 }, tokenVision: false,
+    // active: false, or Foundry activates the first scene by itself in a world with none active, and draws it meanwhile.
+    const other = await Scene.create({ name: "GT Other Scene", active: false, width: 1000, height: 1000, grid: { size: 100 } });
+    const scene = await Scene.create({ name: "GT Scene", active: false, width: 2000, height: 1400, grid: { size: 100 }, tokenVision: false,
       ownership: { default: 2 } });
     const tok = (actor, name, x, extra = {}) => ({ ...actor.prototypeToken.toObject(), actorId: actor.id, name, x, y: 500, ...extra });
     await other.createEmbeddedDocuments("Token", [tok(monster, "GT Elsewhere", 300)]);
@@ -303,18 +304,28 @@ try {
     const down = await level();
     check("v14 levels: the next creature downstairs is selected and the view comes back down", isOnly(l2, "GT B") && down === ground,
       JSON.stringify({ ...l2, level: down }));
-    // Up and straight back down: the second turn comes while the upstairs level may still be drawing.
-    const bounce = await page.evaluate(async () => {
-      await gt.current.previousTurn();
-      const until = Date.now() + 2000;
-      while ( !canvas.loading && (Date.now() < until) ) await new Promise(r => requestAnimationFrame(r));
-      const loading = canvas.loading;
-      await gt.current.nextTurn();
-      await gt.settle();
-      return { turn: gt.current.combatant?.name, selected: gt.selected(), level: canvas.level?.name, wasLoading: loading };
+    // Up and back down with ever longer gaps, so the second turn lands before, during and after the upstairs level's
+    // drawing. Foundry refuses to change the view during a draw, and says so in a warning.
+    const bounces = await page.evaluate(async () => {
+      const out = { wrong: [], warnings: [], sawLoading: 0, tries: 0 };
+      const warn = ui.notifications.warn;
+      ui.notifications.warn = function(message, ...rest) { out.warnings.push(String(message)); return warn.call(this, message, ...rest); };
+      try {
+        for ( const gap of [0, 20, 40, 50, 60, 70, 80, 90, 100, 120, 150, 200, 300] ) {
+          await gt.current.previousTurn();
+          await gt.sleep(gap);
+          if ( canvas.loading ) out.sawLoading++;
+          await gt.current.nextTurn();
+          await gt.settle();
+          out.tries++;
+          const end = { gap, turn: gt.current.combatant?.name, selected: gt.selected().join(), level: canvas.level?.name };
+          if ( (end.selected !== "GT B") || (end.level === "GT Upstairs") ) out.wrong.push(end);
+        }
+      } finally { ui.notifications.warn = warn; }
+      return out;
     });
-    check("v14 levels: going up and straight back down ends on the right creature and level", isOnly(bounce, "GT B") && bounce.level === ground, JSON.stringify(bounce));
-    if ( !bounce.wasLoading ) console.log("NOTE  the level had finished drawing before the second turn, so waiting for a load wasn't covered");
+    check("v14 levels: going up and back down at any speed ends on the right creature and level, with no warnings",
+      !bounces.wrong.length && !bounces.warnings.length && bounces.tries === 13, JSON.stringify(bounces));
     const quickUp = await page.evaluate(async () => {
       await gt.current.nextTurn(); await gt.current.nextTurn();
       await gt.settle();

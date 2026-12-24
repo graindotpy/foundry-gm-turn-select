@@ -2,11 +2,14 @@
 
 When the combat turn changes, the GM's selected token switches to the creature whose turn it is.
 
-- Foundry VTT v13 (tested on 13.351). Works with any game system.
+- Foundry VTT v13 and v14. Works with any game system.
 
 ## Use
 
 When the turn changes in the active combat, a GM's selection switches to the token whose turn it is, as long as that token is on the scene the GM is viewing. Players' selections are never changed and nothing is saved to the world. There are no settings.
+
+On a v14 scene with levels, selecting a token on another level also switches the view to that level. That is Foundry's
+own behaviour when one token is selected on its own.
 
 ## Install
 
@@ -28,5 +31,8 @@ number, so it always goes up. Bump MAJOR.MINOR in `module.json` by hand when you
 ## Develop
 
 ```
-npm test
+npm test                                  # unit tests, no Foundry needed
+node tests/live/run-live.mjs [instance]   # live test on a private Foundry (see the top of the file)
 ```
+
+The same release serves v13 and v14, so run the live test on both before merging.

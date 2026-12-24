@@ -1,8 +1,9 @@
 /**
- * GM Turn Select (Foundry v13)
+ * GM Turn Select (Foundry v13 and v14)
  * When the turn changes in the active combat, a GM's selection switches to the token whose turn it is.
  * Runs only for GM users; players' selections are never touched. Nothing is saved to the world.
- * It only acts when that token is on the scene the GM is currently viewing.
+ * It only acts when that token is on the scene the GM is currently viewing. On a v14 scene with levels, Foundry's own
+ * Token#control moves the view to the token's level, because the other tokens are released.
  */
 const MOD = "gm-turn-select";
 
